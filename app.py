@@ -253,7 +253,7 @@ def main():
         st.divider()
         col1, col2 = st.columns(2)
         with col1:
-            st.info(f"👤 **Current User:** ITCartofficial")
+            st.info(f"👤 **Current User:** sushmitha")
         with col2:
             st.info(f"🕐 **Current Time:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         
