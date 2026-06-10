@@ -1,3 +1,4 @@
 .env
 chatbot.db
 sessions.db
+__pycache__/  
