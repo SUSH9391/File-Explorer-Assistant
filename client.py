@@ -6,7 +6,12 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.prebuilt import create_react_agent
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+# Checkpointer: langgraph versions differ; AsyncSqliteSaver may not exist.
+try:
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver  # type: ignore
+except Exception:  # pragma: no cover
+    AsyncSqliteSaver = None  # type: ignore
+
 import aiosqlite
 
 
@@ -21,32 +26,37 @@ llm = AzureChatOpenAI(
 
 server_params = StdioServerParameters(
     command="python",
-    args=["C:/vscode/folder-Agent/servers/filehandler.py"],
+    args=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "servers", "filehandler.py")],
     transport="stdio",
 )
 
 async def main():
-    # Create async checkpointer
-    db_path = "chatbot.db"
-    async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
-        async with stdio_client(server_params) as (read, write):
-            async with ClientSession(read, write) as session:
-                # Initialize the connection
-                await session.initialize()
+    async with stdio_client(server_params) as (read, write):
+        async with ClientSession(read, write) as session:
+            # Initialize the connection
+            await session.initialize()
 
-                # Get tools
-                tools = await load_mcp_tools(session)
+            # Get tools
+            tools = await load_mcp_tools(session)
 
-                # Create and run the agent
-                agent = create_react_agent(llm, tools, checkpointer=checkpointer)
-                
+            config = {"configurable": {"thread_id": "default"}}
+
+            if AsyncSqliteSaver is not None:
+                db_path = "chatbot.db"
+                async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
+                    agent = create_react_agent(llm, tools, checkpointer=checkpointer)
+                    while True:
+                        user_input = input("Enter your command (or 'exit' to quit): ")
+                        if user_input.lower() == 'exit':
+                            break
+                        response = await agent.ainvoke({"messages": user_input}, config=config)
+                        print(f"Agent: {response['messages'][-1].content}")
+            else:
+                agent = create_react_agent(llm, tools)
                 while True:
                     user_input = input("Enter your command (or 'exit' to quit): ")
                     if user_input.lower() == 'exit':
                         break
-                    
-                    # Add required config for checkpointer
-                    config = {"configurable": {"thread_id": "default"}}
                     response = await agent.ainvoke({"messages": user_input}, config=config)
                     print(f"Agent: {response['messages'][-1].content}")
             

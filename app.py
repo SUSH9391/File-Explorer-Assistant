@@ -3,14 +3,23 @@ import asyncio
 import streamlit as st
 from datetime import datetime
 from dotenv import load_dotenv
-from langchain_openai import AzureChatOpenAI
+from huggingface_hub import InferenceClient
+
+
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.prebuilt import create_react_agent
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
-import aiosqlite
+# Checkpointer: langgraph versions differ; AsyncSqliteSaver may not exist.
+try:
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver  # type: ignore
+except Exception:  # pragma: no cover
+    AsyncSqliteSaver = None  # type: ignore
+
+# keep sqlite imports for session db
 import sqlite3
+
+
 import uuid
 
 load_dotenv()
@@ -66,18 +75,28 @@ def delete_session(session_id):
 # Initialize LLM and server parameters
 @st.cache_resource
 def get_llm():
-    return AzureChatOpenAI(
-        azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
-        azure_deployment=os.getenv("AZURE_OPENAI_LLM_DEPLOYMENT"),
-        api_version=os.getenv("AZURE_OPENAI_API_VERSION"),
-        api_key=os.getenv("AZURE_OPENAI_API_KEY"),
+    hf_token = os.getenv("HF_TOKEN")
+    hf_model = os.getenv("HF_MODEL")
+    if not hf_token:
+        raise ValueError("HF_TOKEN is missing. Please add it to your .env file.")
+    if not hf_model:
+        raise ValueError("HF_MODEL is missing. Please add it to your .env file.")
+
+    # HF Inference client (LLM-only replacement). The LangGraph agent/tooling expects an LLM;
+    # we therefore provide a minimal wrapper below in get_agent_response.
+    return InferenceClient(
+        model=hf_model,
+        token=hf_token,
     )
+
 
 @st.cache_resource
 def get_server_params():
+    repo_root = os.path.dirname(os.path.abspath(__file__))
+    server_path = os.path.join(repo_root, "servers", "filehandler.py")
     return StdioServerParameters(
         command="python",
-        args=["C:/vscode/folder-Agent/servers/filehandler.py"],
+        args=[server_path],
         transport="stdio",
     )
 
@@ -85,18 +104,24 @@ async def get_agent_response(user_input, session_id):
     """Get response from the agent"""
     llm = get_llm()
     server_params = get_server_params()
-    
-    db_path = "chatbot.db"
-    async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
-        async with stdio_client(server_params) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                tools = await load_mcp_tools(session)
-                agent = create_react_agent(llm, tools, checkpointer=checkpointer)
-                
-                config = {"configurable": {"thread_id": session_id}}
+
+    async with stdio_client(server_params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await load_mcp_tools(session)
+
+            config = {"configurable": {"thread_id": session_id}}
+
+            if AsyncSqliteSaver is not None:
+                db_path = "chatbot.db"
+                async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
+                    agent = create_react_agent(llm, tools, checkpointer=checkpointer)
+                    response = await agent.ainvoke({"messages": user_input}, config=config)
+            else:
+                agent = create_react_agent(llm, tools)
                 response = await agent.ainvoke({"messages": user_input}, config=config)
-                return response['messages'][-1].content
+
+            return response['messages'][-1].content
 
 def get_quick_commands():
     """Return categorized quick command examples"""
