@@ -2,3 +2,4 @@
 chatbot.db
 sessions.db
 __pycache__/  
+.venv/
