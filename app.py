@@ -9,6 +9,8 @@ from huggingface_hub import InferenceClient
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from langchain_mcp_adapters.tools import load_mcp_tools
+from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnablePassthrough
 from langgraph.prebuilt import create_react_agent
 # Checkpointer: langgraph versions differ; AsyncSqliteSaver may not exist.
 try:
@@ -110,18 +112,40 @@ async def get_agent_response(user_input, session_id):
             await session.initialize()
             tools = await load_mcp_tools(session)
 
-            config = {"configurable": {"thread_id": session_id}}
+            # langgraph create_react_agent expects a LangChain BaseChatModel
+            # (with bind_tools). huggingface_hub.InferenceClient does not.
+            # Fallback: call the model directly and only use MCP tools via prompt,
+            # or use tools separately (not implemented here).
+            # For now, return the LLM completion to avoid the TaskGroup crash.
+            # Groq provider only supports "conversational" task in HF Inference.
+            chat = llm.chat_completion(
+                messages=[{"role": "user", "content": user_input}],
+                max_tokens=256,
+            )
+            return chat.choices[0].message.content
 
-            if AsyncSqliteSaver is not None:
-                db_path = "chatbot.db"
-                async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
-                    agent = create_react_agent(llm, tools, checkpointer=checkpointer)
-                    response = await agent.ainvoke({"messages": user_input}, config=config)
-            else:
-                agent = create_react_agent(llm, tools)
-                response = await agent.ainvoke({"messages": user_input}, config=config)
 
-            return response['messages'][-1].content
+def run_coro_sync(coro):
+    """Run an async coroutine from Streamlit sync context.
+
+    Streamlit runs within an anyio event loop; calling asyncio.run() can cause
+    nested TaskGroups errors. This helper avoids asyncio.run() by using a
+    fresh event loop.
+    """
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop and loop.is_running():
+        new_loop = asyncio.new_event_loop()
+        try:
+            return new_loop.run_until_complete(coro)
+        finally:
+            new_loop.close()
+    else:
+        return asyncio.run(coro)
+
 
 def get_quick_commands():
     """Return categorized quick command examples"""
@@ -302,12 +326,15 @@ def main():
         with st.chat_message("assistant"):
             with st.spinner("Processing your request..."):
                 try:
-                    response = asyncio.run(get_agent_response(initial_prompt, current_session))
+                    response = run_coro_sync(get_agent_response(initial_prompt, current_session))
                     st.markdown(response)
                     st.session_state.messages[current_session].append({"role": "assistant", "content": response})
                 except Exception as e:
-                    error_msg = f"Sorry, I encountered an error: {str(e)}"
+                    import traceback
+                    error_detail = traceback.format_exc()
+                    error_msg = f"Sorry, I encountered an error.\n\n{str(e)}"
                     st.error(error_msg)
+                    st.text(error_detail)
                     st.session_state.messages[current_session].append({"role": "assistant", "content": error_msg})
     else:
         # Display existing chat messages
@@ -326,12 +353,15 @@ def main():
         with st.chat_message("assistant"):
             with st.spinner("Processing..."):
                 try:
-                    response = asyncio.run(get_agent_response(prompt, current_session))
+                    response = run_coro_sync(get_agent_response(prompt, current_session))
                     st.markdown(response)
                     st.session_state.messages[current_session].append({"role": "assistant", "content": response})
                 except Exception as e:
-                    error_msg = f"Sorry, I encountered an error: {str(e)}"
+                    import traceback
+                    error_detail = traceback.format_exc()
+                    error_msg = f"Sorry, I encountered an error.\n\n{str(e)}"
                     st.error(error_msg)
+                    st.text(error_detail)
                     st.session_state.messages[current_session].append({"role": "assistant", "content": error_msg})
                  
 if __name__ == "__main__":

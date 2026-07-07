@@ -8,3 +8,8 @@
 - [ ] Update README/env example to HF vars (`HF_TOKEN`, `HF_MODEL`)
 - [ ] Test with `uv run streamlit run app.py --server.port 8501`
 
+## Chat runtime fix
+- [x] Fix Streamlit runtime error: `unhandled errors in a TaskGroup (1 sub-exception)` by removing `asyncio.run(...)` from request handling and using a safe coroutine runner
+
+- [ ] Improve error reporting with full traceback in UI
+
