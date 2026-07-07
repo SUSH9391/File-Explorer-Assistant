@@ -278,7 +278,7 @@ def main():
         st.divider()
         col1, col2 = st.columns(2)
         with col1:
-            st.info(f"👤 **Current User:** sushmitha")
+            st.info(f"👤 **Current User:** {os.getenv('USERNAME') or os.getenv('USER') or 'unknown'}")
         with col2:
             st.info(f"🕐 **Current Time:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         

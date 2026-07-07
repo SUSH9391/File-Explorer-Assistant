@@ -8,7 +8,6 @@ dependencies = [
     "asyncio>=4.0.0",
     "langchain-mcp>=0.2.1",
     "langchain-mcp-adapters>=0.1.9",
-
     "langgraph>=0.6.7",
     "mcp>=1.14.0",
     "pydantic>=2.11.9",
@@ -17,4 +16,5 @@ dependencies = [
     "huggingface_hub>=0.24.0",
     "fastmcp>=0.1.0",
     "aiosqlite>=0.21.0",
+    "pywin32>=311",
 ]
